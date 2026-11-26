@@ -1,0 +1,118 @@
+server:
+  port: ${SERVER_PORT:8081}
+  tomcat:
+    # 上传超限时让 Tomcat 把请求体读完，这样 Spring 才能返回可读的 413。
+    # 默认只吞 2MB，超出的请求会被直接重置连接（调用方只看到"连接被断开"）。
+    max-swallow-size: 12MB
+
+spring:
+  application:
+    name: tieba-backend
+
+  # ---------- 数据源：MySQL 9.7.2 ----------
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    # ★ characterEncoding 必须写 Java 字符集名 UTF-8，不能写 MySQL 的 utf8mb4！
+    #   写 utf8mb4 会直接抛 java.io.UnsupportedEncodingException: utf8mb4，导致所有接口 500。
+    #   服务端仍然按数据库的 utf8mb4 存储，Connector/J 会自动完成映射。
+    url: jdbc:mysql://localhost:3306/tieba?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true
+    username: ${DB_USERNAME:root}
+    # 密码可用环境变量 DB_PASSWORD 覆盖，避免把明文写死在仓库里
+    password: ${DB_PASSWORD:a1qazA2wsx}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 10000
+
+  # ---------- Redis：localhost:6379 ----------
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      database: 0
+      # ★ 超时必须短。原来写 3000ms，Redis 挂掉时每个命令都白等 3 秒：
+      #   一次接口请求要调 1~2 次 Redis，一个页面又发好几个请求，页面就变成十几秒。
+      #   这里是"降级要快"的第一道保障（第二道是 RateLimitUtil 里的熔断）。
+      timeout: 300ms
+      connect-timeout: 300ms
+      lettuce:
+        pool:
+          max-active: 16
+          max-idle: 8
+          min-idle: 1
+
+  # ---------- 文件上传：上限见 docs/00-跨文档统一约定.md 6.1 节 ----------
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 60MB
+    encoding:
+      charset: UTF-8
+      force: true
+
+  # 允许循环依赖关闭（默认已关闭，此处显式声明，避免误用）
+  main:
+    allow-circular-references: false
+
+# ---------- MyBatis ----------
+mybatis:
+  configuration:
+    # 下划线转驼峰：create_time -> createTime（docs/01 第 1.1 节）
+    map-underscore-to-camel-case: true
+    # 让 null 也参与映射，便于 VO 字段为 null 时行为可预期
+    call-setters-on-nulls: true
+  type-aliases-package: com.tieba.entity
+
+# ---------- 业务自定义配置 ----------
+tieba:
+  jwt:
+    # HS256 密钥：至少 32 字节。内网课程项目可直接用，生产必须换成环境变量注入
+    secret: ${JWT_SECRET:tieba-course-project-jwt-secret-key-please-change-in-production-2026}
+    expire-days: 7
+  upload:
+    # 本地存储目录（相对于启动目录）
+    dir: ./uploads
+    url-prefix: /uploads
+  redis:
+    # 关掉后浏览量/限流会退化为纯数据库实现（便于没有 Redis 时也能跑）
+    enabled: true
+  sensitive-word:
+    # 敏感词初始词库（若数据库已有词，以数据库为准）
+    init-file: classpath:sensitive-word.txt
+  post:
+    # 发帖频率限制：window 秒内最多 max 次（技术项 T10）
+    rate-limit-window-seconds: 60
+    rate-limit-max: 5
+    # 每个吧置顶帖上限（docs/02 UC43）
+    top-limit-per-board: 3
+  hot-search:
+    # 热搜榜统计窗口（小时）：默认只统计近 24 小时的真实搜索
+    window-hours: 24
+    # 同词同人（或同 IP）在这个分钟数内只计一次，防止连点刷榜
+    dedup-minutes: 5
+    # 榜单默认条数
+    top-limit: 10
+    # 搜索流水保留天数，超过由定时任务清理
+    retain-days: 7
+    # 是否只保留"有可见帖子匹配"的关键词（契约建议开）。
+    # 本项目冷启动时库内 0 帖子，开启会把榜单整个过滤空，故默认 false；
+    # 想让热搜词点进去一定有结果，就改成 true（但那时需要先有帖子）。
+    require-visible-posts: false
+
+# ---------- 接口文档 ----------
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    tags-sorter: alpha
+    operations-sorter: alpha
+  api-docs:
+    path: /v3/api-docs
+
+# ---------- 日志 ----------
+logging:
+  level:
+    root: info
+    com.tieba: debug
+    com.tieba.mapper: debug
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n"
